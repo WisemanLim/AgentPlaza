@@ -55,7 +55,7 @@ make local-stop
 prod 리허설(로컬 Docker):
 
 ```bash
-cp .env.example .env.prod    # 없을 때만. CHANGE_ME(DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN·FORWARD_AUTH_TOKEN)를 시크릿으로 교체
+cp .env.example .env.prod    # 없을 때만. CHANGE_ME(DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN·SECRETS_MASTER_KEY·FORWARD_AUTH_TOKEN)를 시크릿으로 교체(남아 있으면 api 기동 거부)
 make prod-build              # 이미지 다시 빌드 후 기동(prod-all 은 있는 이미지로만 기동)
 make db-migrate ENV=prod     # prod는 AUTO_MIGRATE=false
 make db-ping ENV=prod

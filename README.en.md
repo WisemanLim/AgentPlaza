@@ -57,7 +57,7 @@ make local-stop
 prod rehearsal (local Docker):
 
 ```bash
-cp .env.example .env.prod    # only if missing; replace CHANGE_ME (DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN·FORWARD_AUTH_TOKEN) with secrets
+cp .env.example .env.prod    # only if missing; replace CHANGE_ME (DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN·SECRETS_MASTER_KEY·FORWARD_AUTH_TOKEN) with secrets (the api refuses to start otherwise)
 make prod-build              # rebuild images and start (prod-all only starts existing images)
 make db-migrate ENV=prod     # prod runs with AUTO_MIGRATE=false
 make db-ping ENV=prod
