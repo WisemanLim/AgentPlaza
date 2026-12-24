@@ -3,6 +3,11 @@ services:
   api:
     build: { target: dev }
     env_file: [".env.local"]
+    environment:
+      FORWARD_AUTH_TOKEN: &fwd ${FORWARD_AUTH_TOKEN:-local-forward-auth-token-not-a-secret}
+      SUPPLY_CHAIN_ENFORCE: ${SUPPLY_CHAIN_ENFORCE:-false}  # 로컬 개발만 미서명·미스캔 설치를 허용(prod 는 무시)
+    labels:
+      traefik.http.middlewares.plaza-forward-token.headers.customRequestHeaders.X-Plaza-Forward-Token: *fwd
     volumes:
       - ./:/app
       - appdata:/app/data

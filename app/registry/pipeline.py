@@ -160,15 +160,21 @@ async def contract(endpoint: str, manifest: dict) -> list[str]:
     return errs
 
 
-def _agent_gateway_key(db: Session, agent_id: str) -> str:
-    """에이전트가 게이트웨이(/v1)를 부를 키. 이전 키는 폐기하고 새로 발급한다. 원문은 workdir/.env 에만."""
-    for k in db.execute(select(ApiKey).where(ApiKey.name == f"agent:{agent_id}", ApiKey.revoked_at.is_(None))).scalars():
-        k.revoked_at = utcnow()
+def _agent_gateway_key(db: Session, agent_id: str) -> tuple[str, ApiKey]:
+    """에이전트가 게이트웨이(/v1)를 부를 키. 원문은 workdir/.env 에만. 이전 키는 새 컨테이너가 정상으로 뜬 뒤에
+    _revoke_gateway_keys 로 폐기한다 — 먼저 폐기하면 롤백된 이전 버전의 LLM 호출이 401 이 된다."""
     raw, prefix, h = new_api_key()
-    db.add(ApiKey(name=f"agent:{agent_id}", key_prefix=prefix, key_hash=h, role="user",
-                  scopes={"agents": [agent_id], "agent": agent_id}, owner_id=0))
+    key = ApiKey(name=f"agent:{agent_id}", key_prefix=prefix, key_hash=h, role="user",
+                 scopes={"agents": [agent_id], "agent": agent_id}, owner_id=0)
+    db.add(key)
     db.flush()
-    return raw
+    return raw, key
+
+
+def _revoke_gateway_keys(db: Session, agent_id: str, *, keep: ApiKey | None = None) -> None:
+    for k in db.execute(select(ApiKey).where(ApiKey.name == f"agent:{agent_id}", ApiKey.revoked_at.is_(None))).scalars():
+        if k is not keep:
+            k.revoked_at = utcnow()
 
 
 def _write_workdir(workdir: Path, files: dict[str, bytes], manifest: dict, env: dict, gw_key: str) -> None:
@@ -215,7 +221,7 @@ async def run(install_id: str, data: bytes, *, force: bool = False, trust: str =
         aid, ver = m["metadata"]["id"], m["metadata"]["version"]
         inst.agent_id, inst.version = aid, ver
         prev = db.get(Agent, aid)
-        if prev is not None and prev.builtin:
+        if aid == "plaza" or (prev is not None and prev.builtin):  # plaza-* 는 플랫폼 자신의 Traefik 라우터 이름
             return _fail(db, inst, 2, f"예약된 내장 id: {aid}")
         if prev is not None and prev.source == "link":
             return _fail(db, inst, 2, f"원격 연동 에이전트와 id 충돌: {aid}")
@@ -263,8 +269,8 @@ async def run(install_id: str, data: bytes, *, force: bool = False, trust: str =
         _mark(db, inst, 4, v4.status, v4.detail)
         # 5 빌드
         workdir = data_path("installed", aid, ver)
-        gw_key = _agent_gateway_key(db, aid)
-        _write_workdir(workdir, g.files, m, inst.env, gw_key)
+        raw_key, gw_key = _agent_gateway_key(db, aid)
+        _write_workdir(workdir, g.files, m, inst.env, raw_key)
         try:
             await rt.build(aid, workdir)
         except RuntimeFailure as exc:
@@ -318,8 +324,10 @@ async def run(install_id: str, data: bytes, *, force: bool = False, trust: str =
         except RuntimeFailure as exc:
             error = f"기동 실패: {exc}"
         if error:
+            gw_key.revoked_at = utcnow()  # 이전 버전의 키는 그대로 유효하다
             await _rollback(db, rt, aid, workdir, prev_manifest, prev_version, backup)
             return _fail(db, inst, 7, error, status="rolled_back")
+        _revoke_gateway_keys(db, aid, keep=gw_key)
         _mark(db, inst, 7, "ok", "healthy")
         # 8 노출: 카탈로그 상태 healthy → 라우팅·콘솔 네비·Assistant 도구·MCP/A2A 게이트웨이에 반영
         if not await wait_routed(aid):
@@ -380,7 +388,7 @@ async def _rollback(db: Session, rt, aid: str, workdir: Path, prev_manifest: dic
 
 
 async def rotate_gateway_key(db: Session, aid: str) -> dict:
-    """에이전트 게이트웨이 키 회전(D9-04): 새 키 발급·이전 키 폐기 → workdir/.env 갱신 → 컨테이너 재생성."""
+    """에이전트 게이트웨이 키 회전(D9-04): 새 키 발급 → workdir/.env 갱신 → 컨테이너 재생성 → 이전 키 폐기."""
     a = db.get(Agent, aid)
     current = db.execute(select(AgentVersion).where(AgentVersion.agent_id == aid, AgentVersion.current.is_(True))).scalar_one_or_none()
     if a is None or current is None:
@@ -388,11 +396,13 @@ async def rotate_gateway_key(db: Session, aid: str) -> dict:
     workdir = data_path("installed", aid, current.version)
     env_file = workdir / ".env"
     lines = [ln for ln in env_file.read_text().splitlines() if not ln.startswith("LLM_API_KEY=")]
-    key = _agent_gateway_key(db, aid)
-    env_file.write_text("\n".join([*lines, f"LLM_API_KEY={key}"]) + "\n")
+    raw, key = _agent_gateway_key(db, aid)
+    env_file.write_text("\n".join([*lines, f"LLM_API_KEY={raw}"]) + "\n")
     env_file.chmod(0o600)
     db.commit()
     await _up(get_runtime(), aid, workdir, a.manifest, a.trust)
+    _revoke_gateway_keys(db, aid, keep=key)
+    db.commit()
     return {"agent": aid, "rotated": "LLM_API_KEY"}
 
 
@@ -402,8 +412,7 @@ def remove_catalog(db: Session, aid: str) -> None:
         db.delete(a)  # capabilities 는 FK CASCADE
     for v in db.execute(select(AgentVersion).where(AgentVersion.agent_id == aid)).scalars():
         db.delete(v)
-    for k in db.execute(select(ApiKey).where(ApiKey.name == f"agent:{aid}", ApiKey.revoked_at.is_(None))).scalars():
-        k.revoked_at = utcnow()
+    _revoke_gateway_keys(db, aid)
     db.commit()
 
 

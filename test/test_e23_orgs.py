@@ -11,7 +11,7 @@ from app.llm.providers import ChatResult, MockProvider
 from app.models import LlmRoute
 from app.orchestrator import executor
 from app.services import registry
-from helpers import auth, load_template_app, make_user
+from helpers import PROXY, auth, load_template_app, make_user
 
 META = {"io.modelcontextprotocol/protocolVersion": "2026-07-28", "io.modelcontextprotocol/clientCapabilities": {}}
 
@@ -94,7 +94,7 @@ def test_e23_03_group_scope_hides_agent_everywhere(client, sup_token, world):
     hdr = {"accept": "application/json, text/event-stream", "mcp-protocol-version": "2026-07-28", "mcp-method": "tools/list"}
     assert client.post("/mcp/calc", json=body, headers=auth(sales) | hdr).status_code == 200
     assert client.post("/mcp/calc", json=body, headers=auth(dev) | hdr).status_code == 403
-    fwd = {"x-forwarded-uri": "/a/calc/api/capabilities"}
+    fwd = {"x-forwarded-uri": "/a/calc/api/capabilities"} | PROXY
     assert client.get("/api/auth/forward", headers=auth(sales) | fwd).status_code == 200
     assert client.get("/api/auth/forward", headers=auth(dev) | fwd).status_code == 403
     models = lambda tok: [m["id"] for m in client.get("/v1/models", headers=auth(tok)).json()["data"]]  # noqa: E731

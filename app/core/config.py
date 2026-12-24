@@ -53,6 +53,7 @@ class Settings(BaseSettings):
     plaza_project: str = "plaza"  # compose 프로젝트 접두어(에이전트 프로젝트·네트워크 이름, Traefik 제약)
     agent_gateway_url: str = "http://api:8000/v1"  # 에이전트 컨테이너가 보는 LLM 게이트웨이
     health_timeout_seconds: float = 120.0
+    forward_auth_token: str = ""  # Traefik forwardAuth 공유 토큰. 비우면 /api/auth/forward 를 거부
     gateway_internal_url: str = ""  # 노출 확인용 Traefik 내부 주소(예: http://traefik). 비우면 확인 생략
 
     # 거버넌스·보안 (D9-04~06, D7-07)
@@ -62,6 +63,8 @@ class Settings(BaseSettings):
     platform_internal_url: str = "http://api:8000"  # 에이전트 컨테이너가 보는 플랫폼 주소(시크릿 pull)
 
     # 공급망 게이트 (D5-03·D5-04): cosign·syft·trivy 는 이미지에 포함, 취약점 DB 는 볼륨(make trivy-db)
+    # 서명·취약점 스캔 강제(기본). false 는 로컬 개발 전용 — APP_ENV=prod 에서는 무시한다
+    supply_chain_enforce: bool = True
     trivy_cache_dir: str = "/var/cache/trivy"
     supply_chain_timeout: float = 300.0
 

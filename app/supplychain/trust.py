@@ -16,6 +16,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
+from app.core.config import settings
 from app.db import utcnow
 from app.models import TrustedKey
 from app.services import sysconfig
@@ -23,13 +24,14 @@ from app.supplychain import licenses, tools
 
 POLICY_KEY = "policy.supply_chain"
 DEFAULT_POLICY = {
-    "require_signature": False,     # True 면 미검증 패키지 설치 거부
+    "require_signature": False,     # True 면 미검증 패키지 설치 거부. enforced() 면 항상 True
     "block_severity": "CRITICAL",   # 이 등급 이상 취약점이 있으면 거부(NFR-S2). 비우면 차단 안 함
-    "block_unscanned": False,       # True 면 취약점 DB 없이 설치 거부
+    "block_unscanned": False,       # True 면 취약점 DB 없이 설치 거부. enforced() 면 항상 True
     "license_block_grades": ["G5"],
     "license_allow": [],            # G5 라도 허용할 SPDX/LicenseRef(예: 상용 라이선스 + 엔타이틀먼트, Epic 18)
     "egress_allow": ["*"],          # 선언 egress 호스트 허용 패턴(fnmatch)
 }
+ENFORCED = ("require_signature", "block_unscanned")
 SEVERITY_ORDER = ["LOW", "MEDIUM", "HIGH", "CRITICAL"]
 META_FILES = ("checksums.txt", "signature.sig")
 
@@ -107,8 +109,14 @@ def is_trusted(db: Session, kid: str | None) -> bool:
 
 # ---- 정책 ----
 
+def enforced() -> bool:
+    """서명·스캔 강제. 끄는 것은 로컬 개발의 명시적 설정(SUPPLY_CHAIN_ENFORCE=false)뿐이고 prod 는 항상 강제한다."""
+    return settings.supply_chain_enforce or settings.app_env == "prod"
+
+
 def policy(db: Session) -> dict:
-    return {**DEFAULT_POLICY, **sysconfig.blob(db, POLICY_KEY)}
+    # 저장된 정책보다 우선한다 — 예전 버전이 기본값 False 를 함께 저장해 두었을 수 있다
+    return {**DEFAULT_POLICY, **sysconfig.blob(db, POLICY_KEY), **(dict.fromkeys(ENFORCED, True) if enforced() else {})}
 
 
 def set_policy(db: Session, changes: dict) -> dict:
@@ -120,9 +128,11 @@ def set_policy(db: Session, changes: dict) -> dict:
         raise TrustError("block_severity 는 '', LOW, MEDIUM, HIGH, CRITICAL")
     if not set(p["license_block_grades"]) <= set(licenses.GRADES):
         raise TrustError("license_block_grades 는 G1~G5")
-    for k in ("require_signature", "block_unscanned"):
+    for k in ENFORCED:
         if not isinstance(p[k], bool):
             raise TrustError(f"{k} 는 bool")
+        if enforced() and not p[k]:
+            raise TrustError(f"{k} 는 끌 수 없음(SUPPLY_CHAIN_ENFORCE) / enforced")
     for k in ("license_allow", "egress_allow"):
         if not isinstance(p[k], list) or not all(isinstance(x, str) for x in p[k]):
             raise TrustError(f"{k} 는 문자열 목록")

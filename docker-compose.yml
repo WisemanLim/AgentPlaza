@@ -12,6 +12,7 @@ services:
     # 공급자 호출은 Bifrost 경유(PRD Q1) — 퍼블릭 LLM 키는 bifrost 서비스만 가진다(env_file 값을 비워 덮어쓴다)
     environment:
       BIFROST_URL: ${BIFROST_URL:-http://bifrost:8080}
+      FORWARD_AUTH_TOKEN: ${FORWARD_AUTH_TOKEN:-}  # 비면 api 가 forwardAuth 를 거부한다. 값은 모드별 오버레이가 정한다
       OPENAI_API_KEY: ""
       ANTHROPIC_API_KEY: ""
       GEMINI_API_KEY: ""
@@ -26,11 +27,19 @@ services:
       traefik.enable: "true"
       traefik.docker.network: ${PLAZA_PROJECT:-plaza}_default
       traefik.http.routers.plaza-api.entrypoints: web
-      traefik.http.routers.plaza-api.rule: PathPrefix(`/api`) || PathPrefix(`/v1`) || PathPrefix(`/mcp`) || PathPrefix(`/registry`) || PathPrefix(`/widget`) || PathPrefix(`/.well-known`) || Path(`/health`) || PathRegexp(`^/a/[a-z0-9-]+/(a2a|\.well-known/|mcp/server\.json)`)
+      traefik.http.routers.plaza-api.rule: PathPrefix(`/api`) || PathPrefix(`/v1`) || PathPrefix(`/mcp`) || PathPrefix(`/registry`) || PathPrefix(`/widget`) || PathPrefix(`/.well-known`) || Path(`/health`) || PathRegexp(`^/a/[a-z0-9-]+/(a2a|\.well-known/|mcp/server\.json|api/invoke/)`)
+      # Addon 화면(apps 오리진)의 capability 호출도 컨테이너로 바로 보내지 않고 게이트웨이의 정책·승인·원장을 거친다
+      traefik.http.routers.plaza-invoke.entrypoints: apps
+      traefik.http.routers.plaza-invoke.rule: PathRegexp(`^/a/[a-z0-9-]+/ui/api/invoke/`)
+      traefik.http.routers.plaza-invoke.priority: "1000"
       traefik.http.services.plaza-api.loadbalancer.server.port: "8000"
       # forwardAuth: /a/{agent}/… 는 api 가 사용자를 확인하고 에이전트 내부 키를 주입한다(키는 클라이언트에 노출 안 됨)
-      traefik.http.middlewares.plaza-auth.forwardauth.address: http://api:8000/api/auth/forward
-      traefik.http.middlewares.plaza-auth.forwardauth.authResponseHeaders: X-Api-Key,X-Plaza-User
+      # 응답에 없는 Authorization·Cookie·X-Plaza-* 는 지워진다 — 사용자 자격 증명과 공유 토큰이 에이전트로 넘어가지 않는다
+      traefik.http.middlewares.plaza-auth.chain.middlewares: plaza-forward-token,plaza-forward
+      traefik.http.middlewares.plaza-forward-token.headers.customRequestHeaders.X-Plaza-Forward-Token: ${FORWARD_AUTH_TOKEN:-}
+      traefik.http.middlewares.plaza-forward.forwardauth.address: http://api:8000/api/auth/forward
+      traefik.http.middlewares.plaza-forward.forwardauth.authResponseHeaders: X-Api-Key,X-Plaza-User,Authorization,Cookie
+      traefik.http.middlewares.plaza-forward.forwardauth.authResponseHeadersRegex: ^X-Plaza-
 
   bifrost:
     # LLM 공급자 게이트웨이 엔진(Apache-2.0, PRD Q1): 플랫폼 /v1 의 별칭·데이터 등급·계량·예산 정책 뒤에서 Ollama·퍼블릭을 부른다.

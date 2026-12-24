@@ -1,9 +1,11 @@
 """도구 호출 실행기 (D2-04): 내부 REST(agent /api/invoke) — 원격 A2A·MCP 는 REMOTE 등록부로 확장(Epic 8).
 결과는 {ok, result|error, latency_ms} 로 정규화한다(v1 _format_api_result 승계)."""
+import json
 import time
 from collections.abc import Awaitable, Callable
 
 import httpx
+from agentplaza_sdk import proof
 
 from app.core.config import settings
 from app.observability import SpanKind, Status, StatusCode, inject, tracer
@@ -56,9 +58,11 @@ async def _call(cap: dict, args: dict, *, principal: str, task_id: str, approval
             return {"ok": True, "result": result, "latency_ms": int((time.monotonic() - started) * 1000)}
         if not cap.get("endpoint"):
             return {"ok": False, "error": "agent has no endpoint", "latency_ms": 0}
+        body = json.dumps(args, ensure_ascii=False).encode()
+        headers |= {"content-type": "application/json", proof.HEADER: proof.sign(headers["x-api-key"], cap["verb"], body, headers)}
         async with httpx.AsyncClient(base_url=cap["endpoint"], transport=TRANSPORTS.get(cap["endpoint"]),
                                      timeout=settings.agent_call_timeout) as c:
-            res = await c.post(f"/api/invoke/{cap['verb']}", json=args, headers=headers)
+            res = await c.post(f"/api/invoke/{cap['verb']}", content=body, headers=headers)
     except (httpx.ConnectError, httpx.ConnectTimeout) as exc:  # 요청이 나가지 않음 — 항상 재시도 가능
         return {"ok": False, "error": f"{type(exc).__name__}: {exc}", "transient": "connect",
                 "latency_ms": int((time.monotonic() - started) * 1000)}

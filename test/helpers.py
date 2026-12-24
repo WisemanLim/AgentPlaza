@@ -2,6 +2,8 @@
 
 SUPERVISOR = {"email": "root@example.test", "password": "supervisor-pass-1"}
 
+PROXY = {"X-Plaza-Forward-Token": "test-forward-token"}  # Traefik 이 forwardAuth 요청에 붙이는 공유 토큰
+
 
 def auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}

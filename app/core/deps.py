@@ -2,7 +2,7 @@
 from dataclasses import dataclass, field
 
 import jwt
-from fastapi import Depends, Header, HTTPException, status
+from fastapi import Cookie, Depends, Header, HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.orm import Session
 
@@ -64,6 +64,13 @@ def current_principal(authorization: str | None = Header(default=None),
     if user is None or not user.is_active:
         raise _unauthorized("비활성 계정 / inactive account")
     return Principal(id=str(user.id), role=user.role, type="user", email=user.email)
+
+
+def addon_principal(authorization: str | None = Header(default=None), x_api_key: str | None = Header(default=None),
+                    plaza_session: str | None = Cookie(default=None), db: Session = Depends(get_db)) -> Principal:
+    """/a/{agent}/… 요청의 사용자. Addon 화면(iframe)은 헤더를 못 붙이므로 세션 쿠키도 받는다."""
+    return current_principal(authorization=authorization or (f"Bearer {plaza_session}" if plaza_session else None),
+                             x_api_key=x_api_key, db=db)
 
 
 def require_role(min_role: str):

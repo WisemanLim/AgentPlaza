@@ -12,7 +12,7 @@ Zip(agent.zip) Addon 에이전트를 마켓플레이스에서 골라 docker comp
 ```
 브라우저 ─▶ Traefik :8090 (web) ─┬─ /                                     → web  (React 19 콘솔, nginx 비루트)
                                 ├─ /api /v1 /mcp /registry /widget /.well-known
-                                │  /a/{id}/a2a · /a/{id}/.well-known/…     → api
+                                │  /a/{id}/a2a · api/invoke · .well-known/… → api
                                 └─ /a/{id}/api/… · /a/{id}/health         → {id}-be  (forwardAuth: api가 사용자 확인 + 에이전트 키 주입)
          Traefik :8092 (apps) ── /a/{id}/ui/…                            → {id}-fe  (Addon 화면 전용 오리진)
 
@@ -47,7 +47,7 @@ Ollama가 없으면 local 별칭은 결정적 `mock/echo` 모델로 폴백한다
 make preflight               # Docker·Compose·env 점검
 make local-all               # api·runtime·traefik·web·otel-collector·valkey 기동 (이미지 없으면 빌드)
 open http://127.0.0.1:8090   # 최초 실행 시 설치 위저드: 관리자 → LLM 연결 → 모델 → 기본 에이전트 → 완료
-make trivy-db                # (선택) 취약점 DB 받기 — 없으면 등록 3단계가 '미스캔' 경고
+make trivy-db                # (선택) 취약점 DB 받기 — local 은 없으면 '미스캔' 경고, prod 는 설치 거부(ENV=prod 로 받기)
 make test                    # 플랫폼 회귀(pytest)
 make local-stop
 ```
@@ -55,10 +55,11 @@ make local-stop
 prod 리허설(로컬 Docker):
 
 ```bash
-cp .env.example .env.prod    # 없을 때만. CHANGE_ME(DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN)를 시크릿으로 교체
+cp .env.example .env.prod    # 없을 때만. CHANGE_ME(DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN·FORWARD_AUTH_TOKEN)를 시크릿으로 교체
 make prod-build              # 이미지 다시 빌드 후 기동(prod-all 은 있는 이미지로만 기동)
 make db-migrate ENV=prod     # prod는 AUTO_MIGRATE=false
 make db-ping ENV=prod
+make trivy-db ENV=prod       # prod 는 서명 검증·취약점 스캔이 강제다
 make prod-stop
 ```
 
@@ -198,6 +199,8 @@ PLAZA_TOKEN=… make plaza ARGS="publish agents/inventory --key keys/acme.key --
 | `GATEWAY_PORT` (Traefik web) | `8090` | `8091` |
 | `APPS_PORT` · `PUBLIC_APPS_URL` (Addon 화면 오리진) | `8092` · `http://127.0.0.1:8092` | `8093` · `http://127.0.0.1:8093` |
 | `RUNTIME_DRIVER` / `RUNTIME_URL` / `RUNTIME_TOKEN` | `remote` / `http://runtime:9000` / 로컬 고정값 | 동일 / CHANGE_ME |
+| `FORWARD_AUTH_TOKEN` (Traefik forwardAuth ↔ api 공유 토큰, RUNTIME_TOKEN 과 다른 값) | 로컬 고정값(docker-compose.local.yml) | CHANGE_ME → 주입(없으면 기동 거부) |
+| `SUPPLY_CHAIN_ENFORCE` (서명·취약점 스캔 강제, 기본 `true`) | `false`(docker-compose.local.yml) | 항상 강제(값 무시) |
 | `HITL_ALLOW_SELF_APPROVAL` | `true` (1인 개발) | `false` (four-eyes) |
 | `PUBLIC_BASE_URL` (Agent Card·server.json 외부 주소) | `http://127.0.0.1:8090` | `http://127.0.0.1:8091` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` | 동일(수집기 exporters로 백엔드 선택) |
@@ -239,13 +242,17 @@ PLAZA_TOKEN=… make plaza ARGS="publish agents/inventory --key keys/acme.key --
   `cap_drop: [ALL]`, `read_only`, `no-new-privileges`, cpus·memory·pids 제한을 요구한다.
 - **네트워크** — 에이전트마다 전용 네트워크를 만들고 api·traefik만 연결한다. 에이전트끼리는 서로 닿지 않는다. egress를 선언하지 않으면 `--internal`(외부 차단)이다.
 - **키** — 퍼블릭 LLM 키는 api만 가진다. 에이전트 내부 키는 HMAC(secret, `agent:{id}`)로 파생해 저장하지 않는다. 게이트웨이 호출용 키는 설치 때 발급하고 원문은 workdir/.env(0600)에만 둔다.
-- **경로 인증** — `/a/{id}/…`는 Traefik forwardAuth로 api가 사용자·키 범위·활성 여부를 확인한 뒤 에이전트 키를 주입한다.
+- **경로 인증** — `/a/{id}/…`는 Traefik forwardAuth로 api가 사용자·키 범위·활성 여부를 확인한 뒤 에이전트 키를 주입한다. forwardAuth 는 공유 토큰을 가진 Traefik 만 부를 수 있고,
+  세션 쿠키·Authorization·클라이언트가 보낸 `X-Plaza-*` 는 에이전트로 넘기지 않는다(에이전트 자신의 쿠키도 받지 못한다).
   Addon 화면은 별도 오리진(apps)에서 열고, 콘솔은 CSP `frame-ancestors 'none'; frame-src 'self' <apps>`를 쓴다.
 - **데이터 등급** — 헤더가 없으면 L2로 본다. L2 이상은 로컬 모델만 쓰며 이 규칙이 폴백보다 우선한다. 거부는 원장에 기록한다.
-- **승인** — `humanApprovalRequired` capability는 MCP·A2A·REST 어느 경로로도 우회할 수 없다(DP8). 대화 안 승인 카드나 승인함에서 처리한다.
+- **승인** — `humanApprovalRequired` capability는 MCP·A2A·REST 어느 경로로도 우회할 수 없다(DP8). REST(`/a/{id}/api/invoke`·Addon 화면)도 api 가 받아 정책·라이선스·승인·원장을 거치고,
+  SDK 는 플랫폼 설치에서 게이트웨이 서명이 없는 실행을 거부한다. 대화 안 승인 카드나 승인함에서 처리한다.
 - **원장** — 도구 호출과 관리 작업을 해시 체인으로 기록한다. PostgreSQL에서는 트리거가 UPDATE/DELETE를 막는다.
 - **카드 서명** — Agent Card는 agent.yaml에서 생성하고 플랫폼 Ed25519 키로 JWS 서명한다(`/.well-known/jwks.json`).
 - **공급망** — 등록 3·4단계가 checksums·cosign 서명(신뢰 키)·SBOM·취약점(Critical 차단)·라이선스 등급·egress 정책을 본다. 마켓 게시는 퍼블리셔 키 서명이 필수다.
+  prod 는 신뢰 키로 서명되고 스캔된 패키지만 설치한다. 기본 카탈로그 zip 은 미서명이므로 `plaza keygen` → `plaza market-build --out market --key <키>` 로 서명하고
+  공개키를 신뢰 키(`POST /api/trust/keys`)로 등록한 뒤 이미지를 빌드한다. 빌드된 이미지의 `traefik.*`·`agentplaza.*` 라벨과 예약된 환경변수 선언은 거부한다.
 - **시크릿** — AES-256-GCM 암호문만 DB에 둔다(scope·이름이 AAD). 에이전트는 자기 키로 선언한 secretRefs만 pull 한다. 로그는 알려진 시크릿 값을 가린다.
 - **가드레일** — 입력 인젝션 차단·한국어 PII 마스킹(외부 LLM 전송 전), 외부 결과는 리뷰어 게이트, 게이트웨이 레이트리밋·툴 단위 RBAC.
 - **라이선스·결제** — 유료 에이전트는 Ed25519 서명 토큰(오프라인 검증: 대상·버전 범위·좌석·만료·호스트)이 있어야 설치·실행·갱신된다.

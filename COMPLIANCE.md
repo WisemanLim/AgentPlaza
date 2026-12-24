@@ -93,7 +93,7 @@ P0·P1·P2(Epic 1–25) 구현 기준이다. 시험 ID 는 `test/impl/<Nth>/` �
 | 격리 | 업로드 코드는 컨테이너만(in-process 거부), compose 린트, 에이전트별 네트워크(egress 미선언 시 internal), docker.sock 은 runtime 만 | E7-03·E7-10 |
 | 계약 적합성 | 생성 Card·server.json ↔ 런타임 `/api/capabilities`·MCP tools/list 대조, 불일치 시 롤백 | E6-12·E8-08 |
 | 시크릿 | 퍼블릭 LLM 키는 api 만 보유, 에이전트 내부 키는 HMAC 파생(미저장). 시크릿 저장소 = AES-256-GCM 암호문(scope·이름 AAD, HKDF 마스터 키), 에이전트는 선언한 secretRefs 만 자기 키로 pull, 로그 마스킹, 원격 레지스트리 토큰·라이선스 발급 키도 저장소에만 | E6·E8·E13·E18 |
-| 공급망 | 등록 3·4단계: checksums·cosign 서명(신뢰 키, 철회 키 거부)·SBOM(syft)·취약점(trivy, Critical 차단)·라이선스 G1–G5(G5 차단·G4 격리)·egress 정책. 마켓 게시는 퍼블리셔 키 서명 필수, 설치 산출물의 출처·라이선스 기록(NFR-C1·C2) | E12·E18-03 |
+| 공급망 | 등록 3·4단계: checksums·cosign 서명(신뢰 키, 철회 키 거부)·SBOM(syft)·취약점(trivy, Critical 차단)·라이선스 G1–G5(G5 차단·G4 격리)·egress 정책. prod 는 미서명·미스캔 설치 거부(끌 수 없음). 마켓 게시는 퍼블리셔 키 서명 필수, 설치 산출물의 출처·라이선스 기록(NFR-C1·C2) | E12·E18-03 |
 | 개인정보 보호(가드레일) | 프롬프트 인젝션 차단, 한국어 PII 10종 마스킹(외부 LLM 전송 전), 데이터 등급별 모델·도구·내보내기 정책, 외부 결과 리뷰어 게이트, 레이트리밋·툴 단위 RBAC — 판정은 원장 기록 | E13 |
 | 백업·복구 | 업그레이드 전 사전 백업·실패 시 복원(NFR-O4), 에이전트 볼륨·플랫폼 DB 백업, 폐쇄망 오프라인 번들(sha256 검증) | E14·E18-10 |
 | 상거래 증적 | 유료 거래는 영수증(JSON)·Ed25519 라이선스 토큰·원장(market.purchase·license.*)을 남긴다. 결제는 호스티드(Stripe·Polar·Lago) — 카드 정보 미수집, 웹훅 서명·재전송 시각·금액·통화 대조, Lago 고객 식별자는 이메일 해시. 정산·세금은 X12 범위(NFR-C4) | E18-05·E22 |

@@ -1,5 +1,6 @@
 """agent.yaml 검증기 (D4-04): JSON Schema + 의미 규칙(DP2·NFR-I2·NFR-I3) + v1 meta.json 변환(10.6)."""
 import json
+import re
 from functools import lru_cache
 from pathlib import Path
 
@@ -7,6 +8,9 @@ import yaml
 from jsonschema import Draft202012Validator
 
 SCHEMA_PATH = Path(__file__).with_name("agent.schema.json")
+# 플랫폼·runtime·compose 가 정하는 이름 — 에이전트가 선언하면 플랫폼 값이 새거나 주입값을 덮어쓴다
+RESERVED_ENV = re.compile(r"(PLAZA|RUNTIME|COMPOSE|DOCKER)_.*|AGENT_(ID|DATA_DIR|MANIFEST|API_KEY|DATA_CLASS|PUBLIC_URL)|"
+                          r"LLM_(BASE_URL|ALIAS|API_KEY)|OTEL_EXPORTER_OTLP_ENDPOINT|FORWARD_AUTH_TOKEN|CONSOLE_ORIGIN|PATH|HOME")
 
 
 @lru_cache
@@ -38,6 +42,10 @@ def validate_manifest(m: dict) -> list[str]:
             errors.append(f"spec.capabilities.{c['verb']}.compensation: 선언되지 않은 capability {comp['capability']}")
     if spec.get("permissions", {}).get("docker", False):
         errors.append("spec.permissions.docker: 항상 false 여야 함 (NFR-I3)")
+    reserved = sorted({k for f in ("required", "optional", "secretRefs")
+                       for k in spec.get("env", {}).get(f, []) if RESERVED_ENV.fullmatch(k)})
+    if reserved:
+        errors.append(f"spec.env: 예약된 환경변수 / reserved: {reserved}")
     if spec.get("dependencies"):
         errors.append("spec.dependencies: 비어 있어야 M1 단독 구동 가능 (DP2) — optionalServices 사용")
     if spec["type"] == "federation":

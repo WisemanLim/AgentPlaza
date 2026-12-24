@@ -29,6 +29,8 @@ os.environ.update({
     "PAYMENT_ADAPTER": "mock",
     "RATE_LIMIT_ENABLED": "false",  # 시험끼리 같은 토큰을 공유해 한도에 걸리지 않게 — 레이트리밋 시험만 켠다
     "SECRETS_MASTER_KEY": "",  # JWT_SECRET 에서 파생
+    "FORWARD_AUTH_TOKEN": "test-forward-token",
+    "SUPPLY_CHAIN_ENFORCE": "false",  # local compose 와 같다. 강제(기본·prod)는 test_trust_boundary 가 시험한다
     "TRIVY_CACHE_DIR": str(_TMP / "trivy-none"),  # 취약점 DB 없음 = 'unscanned'. 스캔 시험은 결과를 주입한다
 })
 

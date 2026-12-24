@@ -5,6 +5,7 @@ import os
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
 
+from agentplaza_sdk import proof
 from agentplaza_sdk.agent import Agent, CapabilityError
 
 PUBLIC_PATHS = {"/health", "/.well-known/agent-card.json"}
@@ -24,6 +25,7 @@ def create_app(agent: Agent) -> FastAPI:
                   openapi_url="/api/openapi.json")
     app.state.agent = agent
     api_key = os.environ.get("AGENT_API_KEY", "")
+    on_platform = bool(os.environ.get("PLAZA_API_URL"))  # 플랫폼 설치(M2·M3)에서만 주입된다. 단독 실행(M1)은 키만 확인
 
     @app.middleware("http")
     async def require_key(request: Request, call_next):
@@ -43,6 +45,8 @@ def create_app(agent: Agent) -> FastAPI:
 
     @app.post("/api/invoke/{verb}")
     async def invoke(verb: str, request: Request):
+        if on_platform and not proof.valid(api_key, verb, await request.body(), request.headers):
+            raise HTTPException(403, "플랫폼 게이트웨이로만 실행 / invoke through the platform gateway")
         try:
             payload = await request.json() if await request.body() else {}
         except ValueError:

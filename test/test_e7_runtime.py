@@ -14,7 +14,7 @@ from app.core.config import settings
 from app.registry import pipeline
 from app.runtime.lint import lint
 from app.services import registry
-from helpers import auth, make_user
+from helpers import PROXY, auth, make_user
 
 
 def federated(type_="app", **spec):
@@ -72,7 +72,7 @@ def test_e7_04_forward_auth(client, sup_token, tmp_path, monkeypatch):
     from app import db as appdb
     with appdb.SessionLocal() as s:
         registry.register(s, gen.build_manifest("board", "Board", "app"), endpoint="http://board-be:8000", status="healthy")
-    fwd = lambda headers: client.get("/api/auth/forward", headers={"X-Forwarded-Uri": "/a/board/ui/", **headers})  # noqa: E731
+    fwd = lambda headers: client.get("/api/auth/forward", headers={"X-Forwarded-Uri": "/a/board/ui/", **PROXY, **headers})  # noqa: E731
     client.cookies.clear()  # 셋업 응답이 남긴 세션 쿠키 제거
     assert fwd({}).status_code == 401
     ok = fwd(auth(sup_token))
@@ -87,7 +87,7 @@ def test_e7_04_forward_auth(client, sup_token, tmp_path, monkeypatch):
     assert fwd({"x-api-key": key}).status_code == 403  # 키 범위 밖
     client.patch("/api/agents/board", json={"is_active": False}, headers=auth(sup_token))
     assert fwd(auth(sup_token)).status_code == 403  # 비활성
-    assert client.get("/api/auth/forward", headers={"X-Forwarded-Uri": "/etc", **auth(sup_token)}).status_code == 403
+    assert client.get("/api/auth/forward", headers={"X-Forwarded-Uri": "/etc", **PROXY, **auth(sup_token)}).status_code == 403
 
 
 def test_e7_05_include_file_and_remote_driver_contract(tmp_path, monkeypatch):

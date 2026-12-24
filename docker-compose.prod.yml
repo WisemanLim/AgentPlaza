@@ -2,6 +2,10 @@
 services:
   api:
     env_file: [".env.prod"]
+    environment:
+      FORWARD_AUTH_TOKEN: &fwd ${FORWARD_AUTH_TOKEN:?FORWARD_AUTH_TOKEN 필요 / required}
+    labels:
+      traefik.http.middlewares.plaza-forward-token.headers.customRequestHeaders.X-Plaza-Forward-Token: *fwd
     restart: unless-stopped
     depends_on:
       db: { condition: service_healthy }

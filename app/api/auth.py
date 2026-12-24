@@ -1,13 +1,15 @@
 """셋업(최초 관리자)·로그인·토큰 교환·비밀번호 변경 (D9-01, D9-03, UI A01·A02·A04)."""
+import hmac
 from datetime import timedelta
+from urllib.parse import unquote
 
-from fastapi import APIRouter, Cookie, Depends, Header, HTTPException, Request, Response, status
+from fastapi import APIRouter, Depends, Header, HTTPException, Response, status
 from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.core.config import settings
-from app.core.deps import Principal, current_principal, principal_from_api_key, require_user
+from app.core.deps import Principal, addon_principal, principal_from_api_key, require_user
 from app.core.security import create_token, hash_password, verify_password
 from app.db import as_utc, get_db, utcnow
 from app.models import Agent, User
@@ -94,17 +96,23 @@ def logout(response: Response):
     return {"ok": True}
 
 
+def _from_proxy(x_plaza_forward_token: str = Header(default="")) -> None:
+    """응답에 에이전트 내부 키가 실리므로 Traefik(공유 토큰)만 부를 수 있다. 토큰 미설정이면 항상 거부."""
+    if not settings.forward_auth_token or not hmac.compare_digest(x_plaza_forward_token.encode(),
+                                                                  settings.forward_auth_token.encode()):
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "프록시 전용 / proxy only")
+
+
 @router.get("/api/auth/forward")
-def forward_auth(request: Request, plaza_session: str | None = Cookie(default=None),
-                 authorization: str | None = Header(default=None), x_api_key: str | None = Header(default=None),
-                 x_forwarded_uri: str | None = Header(default=None), db: Session = Depends(get_db)):
+def forward_auth(x_forwarded_uri: str | None = Header(default=None), _proxy: None = Depends(_from_proxy),
+                 p: Principal = Depends(addon_principal), db: Session = Depends(get_db)):
     """Traefik forwardAuth (D8-03): /a/{agent}/… 요청의 사용자(쿠키·Bearer·API 키)를 확인하고,
     통과하면 에이전트 내부 키를 X-Api-Key 로 돌려 Traefik 이 백엔드 요청에 주입하게 한다(키는 클라이언트에 노출 안 됨)."""
-    p = current_principal(authorization=authorization or (f"Bearer {plaza_session}" if plaza_session else None),
-                          x_api_key=x_api_key, db=db)
-    parts = (x_forwarded_uri or "").split("?")[0].strip("/").split("/")
-    if len(parts) < 2 or parts[0] != "a":
+    parts = [s for s in unquote((x_forwarded_uri or "").split("?")[0]).split("/") if s]
+    if len(parts) < 2 or parts[0] != "a" or {".", ".."} & set(parts):
         raise HTTPException(status.HTTP_403_FORBIDDEN, "agent route expected")
+    if parts[2 + (parts[2:3] == ["ui"]):][:2] == ["api", "invoke"]:  # 실행은 정책·승인·원장을 거치는 게이트웨이만(D7-07)
+        raise HTTPException(status.HTTP_403_FORBIDDEN, "capability 는 게이트웨이로만 실행 / invoke through the gateway")
     agent = db.get(Agent, parts[1])
     if agent is None or not agent.is_active or not p.can_access_agent(agent.id) \
             or not orgs.visible(db, p.actor, p.role, agent.id):  # 배치 범위 밖이면 Addon 화면·API 도 막는다

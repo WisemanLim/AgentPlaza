@@ -33,6 +33,9 @@ RECONCILE_SECONDS = int(os.environ.get("RECONCILE_SECONDS", "10"))
 HELPER_IMAGE = os.environ.get("HELPER_IMAGE", "docker:cli")  # 볼륨 tar 를 돌릴 이미지 — 이 서비스 자신의 이미지(오프라인 OK)
 STAMP = re.compile(r"^\d{8}T\d{6}Z$")
 ID = re.compile(r"^[a-z][a-z0-9-]{1,40}$")
+RESERVED_LABELS = ("traefik.", "agentplaza.")
+# 하위 프로세스에 넘기는 환경: compose 가 이 값으로 ${VAR} 를 치환하므로 runtime 자신의 값(RUNTIME_TOKEN 등)은 빼고 넘긴다
+CHILD_ENV = {k: v for k, v in os.environ.items() if k in ("PATH", "HOME") or k.startswith("DOCKER_")}
 VER = re.compile(r"^[0-9A-Za-z.+-]{1,40}$")
 
 
@@ -43,7 +46,7 @@ class Fail(Exception):
 
 
 def sh(*args: str, timeout: int = 900) -> str:
-    r = subprocess.run(list(args), capture_output=True, text=True, timeout=timeout)
+    r = subprocess.run(list(args), capture_output=True, text=True, timeout=timeout, env=CHILD_ENV)
     if r.returncode != 0:
         raise Fail(f"{' '.join(args[:4])}…: {(r.stderr or r.stdout).strip()[-800:]}", 500)
     return r.stdout
@@ -217,18 +220,39 @@ def gvisor() -> bool:
     return "runsc" in sh("docker", "info", "--format", "{{json .Runtimes}}")
 
 
+def compose_doc(aid: str, w: Path) -> dict:
+    return json.loads(compose(aid, w, "config", "--format", "json"))
+
+
+def check_image_labels(doc: dict) -> None:
+    """이미지 라벨(베이스 이미지 포함)은 컨테이너 라벨로 합쳐진다 — 라우팅·플랫폼 라벨은 생성된 compose 만 정할 수 있다."""
+    for name, svc in doc["services"].items():
+        labels = json.loads(sh("docker", "image", "inspect", svc["image"], "--format", "{{json .Config.Labels}}")) or {}
+        bad = sorted(k for k in labels if k.lower().startswith(RESERVED_LABELS))  # Traefik 은 대소문자를 가리지 않는다
+        if bad:
+            raise Fail(f"예약된 이미지 라벨 / reserved image label: services.{name} {bad[:5]}", 422)
+
+
 def do_build(body: dict) -> dict:
     aid, w = body["agent_id"], workdir(body["agent_id"], body["version"])
     compose(aid, w, "build")
+    check_image_labels(compose_doc(aid, w))
     return {"ok": True}
 
 
 def do_up(body: dict) -> dict:
     aid, w = body["agent_id"], workdir(body["agent_id"], body["version"])
-    doc = json.loads(compose(aid, w, "config", "--format", "json"))
+    doc = compose_doc(aid, w)
     errs = lint(doc, federated=True)
     if errs:
         raise Fail("compose lint: " + "; ".join(errs), 422)
+    try:
+        check_image_labels(doc)
+    except Fail as exc:
+        if exc.code != 500:
+            raise
+        compose(aid, w, "build")  # 이미지 없음(롤백 때 down --rmi 가 지운 이전 버전) — up 이 검사 없이 빌드하지 않게 먼저 만든다
+        check_image_labels(doc)
     warnings = []
     if body.get("trust", "community") == "community" and not gvisor():
         warnings.append("gVisor(runsc) 미설치 — runc 로 실행 (D8-04)")

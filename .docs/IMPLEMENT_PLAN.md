@@ -59,7 +59,7 @@
 | 콘솔 E2E | Chrome 확장 미연결 → Playwright(Chromium) 컨테이너로 실행(`make e2e`) | wds-test §4 |
 | 공급망 정책 엔진(D5-04·D9-05) | OPA/Rego 대신 정책을 데이터(settings)로 두고 내장 평가기로 판정 — 외부 바이너리 없이 동일 규칙(G1~G5·egress·서명 필수·차단 등급) | 의존성 최소, 계획표 2차 확인 |
 | 서명 방식(D4-06) | cosign 키 서명(Ed25519, 오프라인, Rekor 미사용). 키리스(Fulcio)·OCI 푸시(ORAS)는 미구현 | 폐쇄망 전제 |
-| 취약점 DB | trivy DB(약 1.4GB)는 이미지에 넣지 않고 `trivycache` 볼륨에 `make trivy-db` 로 받음. 없으면 '미스캔' 경고(정책으로 차단 가능) | 이미지 크기·갱신 주기 |
+| 취약점 DB | trivy DB(약 1.4GB)는 이미지에 넣지 않고 `trivycache` 볼륨에 `make trivy-db` 로 받음. 없으면 prod 는 설치 거부, local 은 '미스캔' 경고 | 이미지 크기·갱신 주기 |
 | 시크릿 주입(D9-04) | compose secrets 대신 pull: 에이전트가 자기 내부 키로 /api/agent/secrets 에서 env.secretRefs 만 받는다(SDK ctx.secret, 30초 캐시). Compose 5.5 는 read_only 서비스에 file 시크릿만 허용하고 runtime(DinD)은 호스트 경로가 없다. OpenBao·SOPS·Infisical 은 저장소 드라이버 후보 | 실측(Compose 5.5.1) |
 | 시크릿 마스터 키 | SECRETS_MASTER_KEY(base64 32바이트) — 비우면 JWT_SECRET 에서 HKDF 파생(로컬 전용) | 운영은 주입 |
 | 가드레일(D9-06) | 내장 규칙(인젝션 가중 규칙·한국어 PII 10종). 외부 가드레일 엔진(Llama Guard 등)은 리뷰어 에이전트로 연결 | 의존성 최소 |

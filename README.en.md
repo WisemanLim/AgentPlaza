@@ -13,7 +13,7 @@ and lets you pick zip-packaged (agent.zip) add-on agents from a marketplace and 
 ```
 browser ─▶ Traefik :8090 (web) ─┬─ /                                     → web  (React 19 console, non-root nginx)
                                ├─ /api /v1 /mcp /registry /widget /.well-known
-                               │  /a/{id}/a2a · /a/{id}/.well-known/…     → api
+                               │  /a/{id}/a2a · api/invoke · .well-known/… → api
                                └─ /a/{id}/api/… · /a/{id}/health         → {id}-be  (forwardAuth: api checks the user and injects the agent key)
         Traefik :8092 (apps) ── /a/{id}/ui/…                            → {id}-fe  (separate origin for add-on UIs)
 
@@ -49,7 +49,7 @@ Without Ollama, local aliases fall back to the deterministic `mock/echo` model (
 make preflight               # check Docker, Compose and env files
 make local-all               # start api·runtime·traefik·web·otel-collector·valkey (builds images if missing)
 open http://127.0.0.1:8090   # first run opens the setup wizard: admin → LLM connection → models → default agents → done
-make trivy-db                # (optional) download the vulnerability DB — without it stage 3 warns "unscanned"
+make trivy-db                # (optional) download the vulnerability DB — without it local warns "unscanned" and prod refuses installs (use ENV=prod there)
 make test                    # platform regression (pytest)
 make local-stop
 ```
@@ -57,10 +57,11 @@ make local-stop
 prod rehearsal (local Docker):
 
 ```bash
-cp .env.example .env.prod    # only if missing; replace CHANGE_ME (DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN) with secrets
+cp .env.example .env.prod    # only if missing; replace CHANGE_ME (DB_PASSWORD·JWT_SECRET·RUNTIME_TOKEN·FORWARD_AUTH_TOKEN) with secrets
 make prod-build              # rebuild images and start (prod-all only starts existing images)
 make db-migrate ENV=prod     # prod runs with AUTO_MIGRATE=false
 make db-ping ENV=prod
+make trivy-db ENV=prod       # prod enforces signatures and the vulnerability scan
 make prod-stop
 ```
 
@@ -200,6 +201,8 @@ When installed on the platform, its compose file is regenerated as federated: no
 | `GATEWAY_PORT` (Traefik web) | `8090` | `8091` |
 | `APPS_PORT` · `PUBLIC_APPS_URL` (add-on UI origin) | `8092` · `http://127.0.0.1:8092` | `8093` · `http://127.0.0.1:8093` |
 | `RUNTIME_DRIVER` / `RUNTIME_URL` / `RUNTIME_TOKEN` | `remote` / `http://runtime:9000` / fixed local value | same / CHANGE_ME |
+| `FORWARD_AUTH_TOKEN` (shared by Traefik forwardAuth and api; use a value other than RUNTIME_TOKEN) | fixed local value (docker-compose.local.yml) | CHANGE_ME → injected (startup refused when missing) |
+| `SUPPLY_CHAIN_ENFORCE` (require signature and vulnerability scan, default `true`) | `false` (docker-compose.local.yml) | always enforced (value ignored) |
 | `HITL_ALLOW_SELF_APPROVAL` | `true` (single developer) | `false` (four-eyes) |
 | `PUBLIC_BASE_URL` (external URL in Agent Cards·server.json) | `http://127.0.0.1:8090` | `http://127.0.0.1:8091` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://otel-collector:4318` | same (pick a backend via collector exporters) |
@@ -241,13 +244,17 @@ When installed on the platform, its compose file is regenerated as federated: no
   and requires `cap_drop: [ALL]`, `read_only`, `no-new-privileges` and cpus·memory·pids limits.
 - **Network** — each agent gets its own network with only api and traefik attached, so agents cannot reach each other. Without declared egress the network is `--internal` (no outbound traffic).
 - **Keys** — only api holds public LLM keys. An agent's internal key is derived as HMAC(secret, `agent:{id}`) and never stored. The gateway key an agent uses is issued at install time, with the plaintext only in workdir/.env (0600).
-- **Path auth** — for `/a/{id}/…`, Traefik forwardAuth lets api check the user, key scope and active state, then inject the agent key.
+- **Path auth** — for `/a/{id}/…`, Traefik forwardAuth lets api check the user, key scope and active state, then inject the agent key. Only Traefik, which holds a shared token, can call forwardAuth.
+  The session cookie, Authorization and client-sent `X-Plaza-*` headers are not passed to agents (an agent does not receive its own cookies either).
   Add-on UIs load from a separate origin (apps), and the console sends CSP `frame-ancestors 'none'; frame-src 'self' <apps>`.
 - **Data classes** — a request without the header counts as L2. L2 and above use local models only, and this rule wins over fallback. Denials are written to the ledger.
-- **Approval** — a `humanApprovalRequired` capability cannot be bypassed through MCP, A2A or REST (DP8). It is handled by an approval card in chat or the approvals inbox.
+- **Approval** — a `humanApprovalRequired` capability cannot be bypassed through MCP, A2A or REST (DP8). REST calls (`/a/{id}/api/invoke` and add-on UIs) also go through api for policy, license, approval and ledger,
+  and on the platform the SDK refuses invocations without the gateway signature. It is handled by an approval card in chat or the approvals inbox.
 - **Ledger** — tool calls and admin actions are recorded in a hash chain. On PostgreSQL, triggers block UPDATE/DELETE.
 - **Card signing** — Agent Cards are generated from agent.yaml and JWS-signed with the platform Ed25519 key (`/.well-known/jwks.json`).
 - **Supply chain** — registration stages 3·4 check checksums·cosign signatures (trusted keys)·SBOM·vulnerabilities (Critical blocks)·license grade·egress policy. Market releases must be signed with the publisher key.
+  prod installs only packages that are signed by a trusted key and scanned. The bundled catalog zips are unsigned: run `plaza keygen`, then `plaza market-build --out market --key <key>`,
+  register the public key (`POST /api/trust/keys`) and build the image. Built images carrying `traefik.*` or `agentplaza.*` labels and declarations of reserved environment variables are rejected.
 - **Secrets** — only AES-256-GCM ciphertext is stored (scope·name as AAD). Agents pull only their declared secretRefs with their own key. Logs mask known secret values.
 - **Guardrails** — input injection blocking·Korean PII masking (before external LLM calls), reviewer gate for external results, gateway rate limits·per-tool RBAC.
 - **Licenses·payments** — paid agents need an Ed25519-signed token (offline check: target·version range·seats·expiry·host) to install, run and update.
