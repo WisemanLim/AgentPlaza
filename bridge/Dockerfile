@@ -2,7 +2,7 @@
 # 실제 CLI 는 빌드 인자로 설치하고, 로그인은 사용자가 직접 한다(자격 증명은 cli-home 볼륨에만):
 #   docker compose … -f compose-optional/cli-bridge.yml build --build-arg NPM_CLIS="@anthropic-ai/claude-code @google/gemini-cli"
 #   docker compose … run --rm cli-bridge claude login
-FROM python:3.12-slim
+FROM python:3.12-slim@sha256:d348349087e79cfc52b4a3eda389c62ff9cee8f71f01cafb9e0f4e3e7eb70c14
 ARG NPM_CLIS=""
 RUN if [ -n "$NPM_CLIS" ]; then apt-get update && apt-get install -y --no-install-recommends nodejs npm \
       && npm install -g $NPM_CLIS && rm -rf /var/lib/apt/lists/* /root/.npm; fi \

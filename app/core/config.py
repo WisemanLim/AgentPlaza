@@ -1,9 +1,15 @@
 """wise-agentplaza — settings (env 주입: .env.local | .env.prod 는 compose env_file 로 전달)."""
+from pydantic import model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _is_public_value(value: str) -> bool:
+    """저장소에 공개된 값인지: 기본값·.env.example 의 CHANGE_ME, .env.local 의 local-* 고정값."""
+    return value.startswith(("CHANGE_ME", "local-"))
+
+
 class Settings(BaseSettings):
-    model_config = SettingsConfigDict(extra="ignore")
+    model_config = SettingsConfigDict(extra="ignore", hide_input_in_errors=True)
 
     app_name: str = "wise-agentplaza"
     app_env: str = "local"
@@ -89,6 +95,20 @@ class Settings(BaseSettings):
     lago_webhook_hmac_key: str = ""
     lago_add_on_code: str = "agentplaza_license"
     market_sync_interval: int = 3600
+
+    @model_validator(mode="after")
+    def _require_injected_secrets(self) -> "Settings":
+        """local 외에서는 공개된 기본 시크릿으로 기동하지 않는다(JWT_SECRET 은 시크릿 저장소·에이전트 키의 파생 원천)."""
+        if self.app_env == "local":
+            return self
+        bad = [n for n in ("jwt_secret", "agent_key_secret", "runtime_token", "secrets_master_key")
+               if _is_public_value(getattr(self, n))]
+        if not self.jwt_secret.strip():
+            bad.append("jwt_secret")
+        if bad:
+            raise ValueError(f"APP_ENV={self.app_env}: 기본값이거나 비어 있음 / default or empty: "
+                             f"{', '.join(n.upper() for n in bad)} — 시크릿 주입 필요 / inject secrets")
+        return self
 
 
 settings = Settings()

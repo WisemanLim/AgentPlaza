@@ -72,7 +72,7 @@ services:
     restart: unless-stopped
 
   traefik:
-    image: traefik:v3
+    image: traefik:v3.8.3
     command:
       - --providers.docker=true
       - --providers.docker.exposedbydefault=false
@@ -112,7 +112,7 @@ services:
 
   otel-collector:
     # P06: OTLP 수집(트레이스·메트릭·로그). 기본은 debug 내보내기 — 백엔드(Opik·SigNoz)는 exporters 만 바꾼다
-    image: otel/opentelemetry-collector:latest
+    image: otel/opentelemetry-collector:0.167.0
     command: ["--config=/etc/otelcol/config.yaml"]
     volumes: ["./ops/otel-collector.yaml:/etc/otelcol/config.yaml:ro"]
     labels:
